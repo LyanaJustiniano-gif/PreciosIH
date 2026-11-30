@@ -1,2 +1,2 @@
 # PreciosIH
-Precios de Productos de Comercialiazadora de Materiales de Construcción
+Aplicativo Web para consulta de precios de productos de Comercialiazadora de Materiales de Construcción
