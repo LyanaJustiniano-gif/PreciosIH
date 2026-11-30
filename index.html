@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A5CAD">
+<title>Consulta de precios</title>
+<style>
+:root{--bg:#EEF2F5;--surface:#fff;--ink:#14202B;--muted:#5B6B79;--line:#D3DCE3;--accent:#0A5CAD;--accent-ink:#fff;--price:#0A5CAD;--warn:#9A5B00}
+@media (prefers-color-scheme:dark){:root{--bg:#101820;--surface:#18232E;--ink:#E8EEF3;--muted:#9AABB9;--line:#2B3A48;--accent:#5AA9F0;--accent-ink:#06121D;--price:#7CC0FF;--warn:#F0B35A}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:17px;line-height:1.45;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:1.25rem;margin:4px 0 4px}
+.st{color:var(--muted);font-size:.88rem}
+.st.warn{color:var(--warn);font-weight:600}
+.search{position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:10px 0 12px;z-index:5}
+input[type=search],input[type=url]{width:100%;font:inherit;padding:14px;border:2px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
+input[type=search]{font-size:1.2rem}
+input:focus,button:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;justify-content:space-between;gap:12px;align-items:center}
+.item>div:first-child{flex:1;min-width:0}
+.name{font-weight:700;overflow-wrap:anywhere}
+.meta{color:var(--muted);font-size:.9rem}
+.p{font-size:1.5rem;font-weight:700;color:var(--price);white-space:nowrap}
+.empty{background:var(--surface);border:1px dashed var(--line);border-radius:10px;padding:20px;color:var(--muted)}
+button{font:inherit;font-weight:700;padding:10px 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer}
+button.sec{background:transparent;color:var(--accent)}
+details{margin-top:24px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+summary{cursor:pointer;font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.hint{color:var(--muted);font-size:.9rem;margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Consulta de precios</h1>
+<div class="st" id="st">Cargando…</div>
+<div class="search">
+<input id="q" type="search" placeholder="Código o nombre del producto" autocomplete="off" autofocus>
+<div class="st" id="count" aria-live="polite"></div>
+</div>
+<div class="list" id="list"></div>
+
+<details id="cfg">
+<summary>Configuración</summary>
+<p class="hint">Enlace CSV publicado de Google Sheets. Solo cámbialo si te lo indica quien administra los precios.</p>
+<input id="url" type="url" placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?...&output=csv">
+<div class="row">
+<button id="saveurl">Guardar enlace</button>
+<button class="sec" id="reset">Usar el enlace original</button>
+<button class="sec" id="refresh">Actualizar ahora</button>
+</div>
+</details>
+</main>
+<script>
+(function(){
+// Enlace CSV publicado de la pestaña con Código, Producto y Precio Público.
+var DEFAULT_URL="https://docs.google.com/spreadsheets/d/e/2PACX-1vTaz4r3_BUms7Ng-o5zcGHp6nxEAFrZMqIoEv1tRBDcyYfXu9FwEnsfyCvi2hqM8cJhfp02E_Ux6rl6/pub?gid=149112866&single=true&output=csv";
+var CK="pp-cache-v1", UK="pp-url";
+var rows=[], at=0, offline=false, err="";
+var $=function(i){return document.getElementById(i)};
+function get(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function put(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function del(k){try{localStorage.removeItem(k)}catch(e){}}
+function norm(s){return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")}
+function fmt(v){var n=parseFloat(String(v).replace(",","."));return isNaN(n)?(v||"—"):"S/ "+n.toFixed(2)}
+function when(ms){return new Date(ms).toLocaleString("es-PE",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})}
+function parseCSV(t){
+  t=t.replace(/^\uFEFF/,"");
+  var out=[],row=[],f="",q=false;
+  for(var i=0;i<t.length;i++){
+    var c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;
+    else if(c===','){row.push(f);f=""}
+    else if(c==='\n'){row.push(f);out.push(row);row=[];f=""}
+    else if(c!=='\r')f+=c;
+  }
+  if(f!==""||row.length){row.push(f);out.push(row)}
+  return out;
+}
+function setRows(list){
+  rows=list.map(function(r){return {c:r[0],n:r[1],p:r[2],t:norm(r.join(" "))}});
+}
+function status(){
+  var s=$("st");
+  if(!at){s.textContent="Sin lista cargada"+(err?" ("+err+(location.protocol==="file:"?", abierto como archivo local":"")+")":"");s.className="st warn";return}
+  s.textContent=(offline?"Sin conexión. Mostrando la lista guardada el ":"Lista sincronizada: ")+when(at);
+  s.className="st"+(offline?" warn":"");
+}
+function render(){
+  var q=norm($("q").value).trim(), list=$("list");
+  list.innerHTML="";
+  if(!rows.length){
+    list.innerHTML='<div class="empty">No hay lista disponible. Conéctate a internet y pulsa “Actualizar ahora” en Configuración. Si el problema sigue, avisa a quien administra los precios.</div>';
+    $("count").textContent="";return;
+  }
+  var words=q?q.split(/\s+/):[];
+  var res=rows.filter(function(r){return words.every(function(w){return r.t.indexOf(w)>-1})});
+  $("count").textContent=res.length+" de "+rows.length+" productos";
+  if(!res.length){list.innerHTML='<div class="empty">Sin resultados. Prueba con menos palabras o con el código.</div>';return}
+  res.slice(0,100).forEach(function(r){
+    var d=document.createElement("div");d.className="item";
+    var l=document.createElement("div");
+    var n=document.createElement("div");n.className="name";n.textContent=(r.n||"").trim();
+    var m=document.createElement("div");m.className="meta";m.textContent="Código "+r.c;
+    l.appendChild(n);l.appendChild(m);
+    var p=document.createElement("div");p.className="p";p.textContent=fmt(r.p);
+    d.appendChild(l);d.appendChild(p);list.appendChild(d);
+  });
+  if(res.length>100){var x=document.createElement("div");x.className="st";x.textContent="Mostrando 100. Escribe más letras para afinar.";list.appendChild(x)}
+}
+function loadCache(){
+  var raw=get(CK);if(!raw)return;
+  try{var o=JSON.parse(raw);setRows(o.rows);at=o.at}catch(e){}
+}
+function sync(){
+  $("st").textContent="Actualizando…";$("st").className="st";
+  var url=get(UK)||DEFAULT_URL;
+  fetch(url,{cache:"no-store"}).then(function(r){
+    if(!r.ok)throw new Error("http "+r.status);
+    return r.text();
+  }).then(function(t){
+    var data=parseCSV(t).slice(1).filter(function(r){return r.length>=3&&String(r[0]).trim()!==""});
+    if(!data.length)throw new Error("vacía");
+    var list=data.map(function(r){return [String(r[0]).trim(),r[1],String(r[2]).trim()]});
+    setRows(list);at=Date.now();offline=false;err="";
+    put(CK,JSON.stringify({rows:list,at:at}));
+    status();render();
+  }).catch(function(e){err=(e&&e.message)||"error";
+    offline=true;status();render();
+  });
+}
+$("q").addEventListener("input",render);
+$("saveurl").addEventListener("click",function(){
+  var v=$("url").value.trim();if(!v)return;
+  put(UK,v);sync();$("cfg").open=false;
+});
+$("reset").addEventListener("click",function(){del(UK);$("url").value="";sync();$("cfg").open=false});
+$("refresh").addEventListener("click",function(){sync();$("cfg").open=false});
+document.addEventListener("visibilitychange",function(){if(!document.hidden)sync()});
+loadCache();status();render();sync();
+})();
+</script>
+</body>
+</html>
