@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0A5CAD">
 <title>Consulta de precios</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <style>
 :root{--bg:#EEF2F5;--surface:#fff;--ink:#14202B;--muted:#5B6B79;--line:#D3DCE3;--accent:#0A5CAD;--accent-ink:#fff;--price:#0A5CAD;--warn:#9A5B00}
 @media (prefers-color-scheme:dark){:root{--bg:#101820;--surface:#18232E;--ink:#E8EEF3;--muted:#9AABB9;--line:#2B3A48;--accent:#5AA9F0;--accent-ink:#06121D;--price:#7CC0FF;--warn:#F0B35A}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:17px;line-height:1.45;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-main{max-width:760px;margin:0 auto;padding:16px}
+main{max-width:760px;margin:0 auto;padding:16px 16px 96px}
 h1{font-size:1.25rem;margin:4px 0 4px}
 .st{color:var(--muted);font-size:.88rem}
 .st.warn{color:var(--warn);font-weight:600}
@@ -31,6 +32,21 @@ details{margin-top:24px;background:var(--surface);border:1px solid var(--line);b
 summary{cursor:pointer;font-weight:700}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .hint{color:var(--muted);font-size:.9rem;margin:8px 0 0}
+[hidden]{display:none!important}
+input[type=text]{width:100%;font:inherit;font-size:1.1rem;padding:14px;border:2px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
+.right{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.add{padding:6px 12px;font-size:.9rem}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);z-index:10}
+.bar button{width:100%;font-size:1.05rem;padding:14px}
+.cart{position:fixed;inset:0;background:var(--bg);z-index:20;overflow:auto;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px))}
+.cart .in{max-width:760px;margin:0 auto}
+.ci{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:8px}
+.ci .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.qty{display:flex;align-items:center;gap:6px;margin-top:10px}
+.qty button{padding:6px 14px;font-size:1.1rem}
+.qty input{width:78px;font:inherit;font-size:1.1rem;padding:8px;text-align:center;border:2px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
+.sub{margin-left:auto;font-weight:700;color:var(--price);font-size:1.15rem}
+.tot{display:flex;justify-content:space-between;font-size:1.3rem;font-weight:700;margin:14px 0 4px}
 </style>
 </head>
 <body>
@@ -54,6 +70,19 @@ summary{cursor:pointer;font-weight:700}
 </div>
 </details>
 </main>
+<div class="bar" id="bar" hidden><button id="open"></button></div>
+<section class="cart" id="cart" hidden>
+<div class="in">
+<div class="row" style="justify-content:space-between;align-items:center;margin:0 0 12px"><h1 style="margin:0">Cotización</h1><button class="sec" id="back">Seguir buscando</button></div>
+<label class="hint" for="cli">Nombre del cliente</label>
+<input id="cli" type="text" placeholder="Nombre del cliente" autocomplete="off">
+<div id="cl" style="margin-top:14px"></div>
+<div class="tot"><span>Total</span><span id="ct"></span></div>
+<div class="hint">Los precios incluyen IGV.</div>
+<div class="st warn" id="cm" role="alert"></div>
+<div class="row"><button id="pdf">Generar PDF</button><button class="sec" id="clear">Vaciar cotización</button></div>
+</div>
+</section>
 <script>
 (function(){
 // Enlace CSV publicado de la pestaña con Código, Producto y Precio Público.
@@ -107,7 +136,9 @@ function render(){
     var n=document.createElement("div");n.className="name";n.textContent=(r.n||"").trim();
     var m=document.createElement("div");m.className="meta";m.textContent="Código "+r.c;
     l.appendChild(n);l.appendChild(m);
-    var p=document.createElement("div");p.className="p";p.textContent=fmt(r.p);
+    var p=document.createElement("div");p.className="right";
+    var pv=document.createElement("div");pv.className="p";pv.textContent=fmt(r.p);p.appendChild(pv);
+    if(cents(r.p)!==null){var b=document.createElement("button");b.className="add";b.textContent=addLabel(r.c);b.addEventListener("click",function(){addItem(r);b.textContent=addLabel(r.c)});p.appendChild(b)}
     d.appendChild(l);d.appendChild(p);list.appendChild(d);
   });
   if(res.length>100){var x=document.createElement("div");x.className="st";x.textContent="Mostrando 100. Escribe más letras para afinar.";list.appendChild(x)}
@@ -141,7 +172,98 @@ $("saveurl").addEventListener("click",function(){
 $("reset").addEventListener("click",function(){del(UK);$("url").value="";sync();$("cfg").open=false});
 $("refresh").addEventListener("click",function(){sync();$("cfg").open=false});
 document.addEventListener("visibilitychange",function(){if(!document.hidden)sync()});
-loadCache();status();render();sync();
+var CART="pp-cart-v1", cart=[], cli="";
+function cents(v){var n=parseFloat(String(v).replace(",","."));return isNaN(n)?null:Math.round(n*100)}
+function money(c){return "S/ "+(c/100).toFixed(2)}
+function line(it){return Math.round(it.p*it.q)}
+function total(){return cart.reduce(function(s,i){return s+line(i)},0)}
+function saveCart(){put(CART,JSON.stringify({cart:cart,cli:cli}))}
+function loadCart(){var r=get(CART);if(!r)return;try{var o=JSON.parse(r);cart=o.cart||[];cli=o.cli||""}catch(e){}}
+function msg(t){$("cm").textContent=t}
+function updateBar(){
+  $("bar").hidden=!cart.length;
+  $("open").textContent="Ver cotización ("+cart.length+") · "+money(total());
+}
+function addLabel(c){var it=cart.filter(function(x){return x.c===c})[0];return it?"En cotización ("+it.q+")":"Agregar"}
+function addItem(r){
+  var p=cents(r.p);if(p===null)return;
+  var it=cart.filter(function(x){return x.c===r.c})[0];
+  if(it)it.q=Math.round((it.q+1)*100)/100;else cart.push({c:r.c,n:(r.n||"").trim(),p:p,q:1});
+  saveCart();updateBar();
+}
+function change(){saveCart();updateBar();renderCart()}
+function mk(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
+function renderCart(){
+  var box=$("cl");box.innerHTML="";
+  $("ct").textContent=money(total());
+  if(!cart.length){box.innerHTML='<div class="empty">No hay productos en la cotización. Pulsa “Seguir buscando” y agrega productos.</div>';return}
+  cart.forEach(function(it,i){
+    var d=mk("div","ci"),top=mk("div","top"),l=mk("div");
+    l.appendChild(mk("div","name",it.n));
+    l.appendChild(mk("div","meta","Código "+it.c+" · "+money(it.p)+" c/u"));
+    var x=mk("button","sec","Quitar");x.addEventListener("click",function(){cart.splice(i,1);change()});
+    top.appendChild(l);top.appendChild(x);
+    var q=mk("div","qty"),mi=mk("button","sec","−"),pl=mk("button","sec","+"),inp=mk("input");
+    inp.type="number";inp.min="0";inp.step="any";inp.inputMode="decimal";inp.value=it.q;
+    mi.addEventListener("click",function(){it.q=Math.max(1,Math.round((it.q-1)*100)/100);change()});
+    pl.addEventListener("click",function(){it.q=Math.round((it.q+1)*100)/100;change()});
+    inp.addEventListener("change",function(){var v=parseFloat(String(inp.value).replace(",","."));if(isNaN(v)||v<=0)v=it.q;it.q=v;change()});
+    q.appendChild(mi);q.appendChild(inp);q.appendChild(pl);q.appendChild(mk("div","sub",money(line(it))));
+    d.appendChild(top);d.appendChild(q);box.appendChild(d);
+  });
+}
+function openCart(){$("cli").value=cli;msg("");renderCart();$("cart").hidden=false;document.body.style.overflow="hidden"}
+function closeCart(){$("cart").hidden=true;document.body.style.overflow="";render()}
+function makePDF(){
+  if(!window.jspdf){msg("No se pudo cargar el generador de PDF. Conéctate a internet y vuelve a intentar.");return}
+  var d=new window.jspdf.jsPDF({unit:"mm",format:"a4"}),y=0,now=new Date();
+  function th(){
+    d.setFillColor(10,92,173);d.rect(14,y,182,7,"F");
+    d.setTextColor(255);d.setFont("helvetica","bold");d.setFontSize(9);
+    d.text("Cant.",16,y+4.8);d.text("Código",30,y+4.8);d.text("Descripción",54,y+4.8);
+    d.text("P. unit.",150,y+4.8,{align:"right"});d.text("Importe",194,y+4.8,{align:"right"});
+    d.setTextColor(0);y+=7;
+  }
+  d.setFont("helvetica","bold");d.setFontSize(17);d.text("FERRETERIA HABACUC",14,20);
+  d.setFontSize(12);d.text("COTIZACIÓN",196,20,{align:"right"});
+  d.setFont("helvetica","normal");d.setFontSize(10);
+  d.text("Cliente: "+cli.trim(),14,30);d.text("Fecha: "+now.toLocaleDateString("es-PE"),196,30,{align:"right"});
+  d.setDrawColor(180);d.line(14,34,196,34);
+  y=38;th();
+  cart.forEach(function(it){
+    var lines=d.splitTextToSize(it.n,76),h=Math.max(1,lines.length)*4.2+2.4;
+    if(y+h>272){d.addPage();y=16;th()}
+    var ty=y+4.2;
+    d.setFont("helvetica","normal");d.setFontSize(9);d.setTextColor(0);
+    d.text(String(it.q),16,ty);d.text(String(it.c),30,ty);d.text(lines,54,ty);
+    d.text(money(it.p),150,ty,{align:"right"});d.text(money(line(it)),194,ty,{align:"right"});
+    d.setDrawColor(225);d.line(14,y+h,196,y+h);y+=h;
+  });
+  if(y+20>285){d.addPage();y=16}
+  y+=7;
+  d.setFont("helvetica","bold");d.setFontSize(12);d.text("TOTAL: "+money(total()),196,y,{align:"right"});
+  d.setFont("helvetica","normal");d.setFontSize(8.5);d.setTextColor(90);d.text("Precios en soles (S/), IGV incluido.",14,y);
+  var stamp=now.getFullYear()+("0"+(now.getMonth()+1)).slice(-2)+("0"+now.getDate()).slice(-2);
+  var name="Cotizacion-"+(norm(cli).replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"cliente")+"-"+stamp+".pdf";
+  var blob=d.output("blob"),file=new File([blob],name,{type:"application/pdf"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    navigator.share({files:[file],title:"Cotización Ferretería Habacuc"}).catch(function(){});
+  }else{
+    var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+    msg("PDF descargado. Adjúntalo en WhatsApp desde tus descargas.");
+  }
+}
+$("open").addEventListener("click",openCart);
+$("back").addEventListener("click",closeCart);
+$("cli").addEventListener("input",function(){cli=$("cli").value;saveCart()});
+$("clear").addEventListener("click",function(){if(confirm("¿Vaciar la cotización?")){cart=[];cli="";$("cli").value="";change()}});
+$("pdf").addEventListener("click",function(){
+  if(!cart.length){msg("Agrega al menos un producto.");return}
+  if(!cli.trim()){msg("Escribe el nombre del cliente.");$("cli").focus();return}
+  msg("");makePDF();
+});
+loadCart();loadCache();status();render();sync();updateBar();
 })();
 </script>
 </body>
